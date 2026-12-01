@@ -1,6 +1,15 @@
 # Leads B2B com dados abertos do CNPJ
 
+[![testes](https://github.com/Ekiak11/leads-b2b-dados-abertos/actions/workflows/testes.yml/badge.svg)](https://github.com/Ekiak11/leads-b2b-dados-abertos/actions/workflows/testes.yml)
+
 Pipeline em **SQL (DuckDB) + Python** que transforma a base pública de CNPJs da Receita Federal numa **lista de prospecção priorizada**: filtra o perfil de cliente ideal (ICP), descarta quem não tem cara de cliente e pontua cada empresa para o time comercial saber por onde começar.
+
+**Em resumo**
+
+- **Caso 1, Grande Rio:** de 3.121 clínicas de terapia ativas para **470 prioritárias** e cerca de 30 ligações qualificadas por dia, sem comprar lista.
+- **Caso 2, Brasil inteiro:** 74,4 milhões de estabelecimentos viraram **cerca de 7,2 mil espaços para TEA/TDAH**, separados em dois perfis e ranqueados por estado.
+- **Custo de dados:** zero. Tudo vem da base aberta da Receita.
+- **Trocar de mercado é trocar um arquivo de configuração**, sem mexer no SQL.
 
 ## O problema
 
@@ -19,6 +28,15 @@ Construí este fluxo para a operação comercial de uma healthtech que vende par
 | 3 | Nome com cara de clínica (clínica, espaço, centro, terapia, TEA, infantil…) | 1.403 |
 | 4 | Melhor pontuação: 300 no Rio + 170 nos demais municípios | 470 |
 | 5 | Validação manual (Google: está ativa? tem avaliações?) → listas semanais de ligação | ~30 por dia |
+
+```mermaid
+flowchart LR
+    A[Base da Receita<br/>CNPJs ativos] --> B[CNAE de terapia<br/>no Grande Rio<br/>3.121]
+    B --> C[Multidisciplinar<br/>e com sócios<br/>2.018]
+    C --> D[Nome com cara<br/>de clínica<br/>1.403]
+    D --> E[Lead scoring<br/>top por região<br/>470]
+    E --> F[Validação manual<br/>~30 ligações/dia]
+```
 
 No projeto, as buscas foram feitas pela Casa dos Dados e o quadro de sócios pela API Minha Receita. **Este repositório reimplementa a mesma lógica em SQL sobre os arquivos brutos da Receita**, para ser reprodutível por qualquer pessoa e adaptável a outro ICP. A base e as listas do cliente **não** estão aqui.
 
@@ -55,6 +73,18 @@ A saída traz `perfil`, `palavra_chave` (a palavra que colocou a empresa na list
 
 Todos os pesos, CNAEs, municípios e palavras-chave ficam no `config.toml`. Trocar de mercado é trocar o arquivo, sem mexer no SQL.
 
+## Decisões técnicas
+
+| Decisão | Por quê |
+|---|---|
+| **DuckDB lendo os CSVs direto do disco** | A base nacional tem dezenas de milhões de linhas e não cabe num banco montado à toa. O DuckDB consulta os arquivos da Receita como estão, sem servidor e sem etapa de importação. |
+| **Filtro na leitura** | Situação cadastral e UF são aplicadas ao ler os estabelecimentos. Empresas e sócios ficam como view, então só as linhas que cruzam com o filtro chegam a ser lidas. |
+| **Regras no config, não no código** | O time comercial muda o ICP (CNAEs, municípios, palavras, pesos) sem tocar no SQL. O segundo caso inteiro foi um config novo. |
+| **Nome da empresa como sinal** | CNAE diz o que a empresa pode fazer, não para quem atende. Psicologia + fono + TO descreve tanto clínica infantil quanto de adultos; o nome é o que separa o público. |
+| **Pontuação explicável** | Pesos inteiros e poucos sinais, em vez de um modelo. O vendedor entende por que uma empresa está no topo, e a coluna `palavra_chave` mostra o termo que a colocou na lista. |
+| **LGPD desde a primeira etapa** | Do quadro de sócios sai só a contagem. Telefone e e-mail ficam fora da saída, a não ser que o config peça. |
+| **Funil com contagem em cada etapa** | O `funil.csv` mostra quanto cada critério corta. Assim dá para discutir o ICP com números, não com impressão. |
+
 ## Rodar agora (dados fictícios)
 
 ```bash
@@ -66,6 +96,22 @@ python3 pipeline.py
 Saída em `saida/`:
 - `funil.csv` — quantas empresas sobram em cada etapa
 - `lista_priorizada.csv` — a lista final, ordenada por pontuação dentro de cada grupo
+
+## Testes
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+Os testes rodam o pipeline nos dois modos sobre os dados fictícios e conferem as regras, não números fixos:
+
+- toda empresa da lista final cumpre cada critério do ICP (situação, região, CNAEs, sócios, nome, perfil A/B, exclusões);
+- a pontuação de cada linha bate com a fórmula do config;
+- o funil nunca cresce de uma etapa para a outra, e os limites por região ou estado são respeitados;
+- nome de sócio nunca aparece na saída, e contato só aparece com `incluir_contatos = true`;
+- o gerador de exemplo reproduz exatamente os arquivos versionados.
+
+Eles rodam a cada push no GitHub Actions, em Python 3.10 e 3.12.
 
 ## Rodar com os dados reais
 
@@ -87,7 +133,9 @@ sql/02_funil.sql         modo multidisciplinar: etapas 1 a 3 do funil
 sql/03_pontuacao.sql     modo multidisciplinar: lead scoring, lista final e resumo
 sql/02_funil_tea.sql     modo TEA: CNAE de terapia, exclusões e perfis A/B
 sql/03_pontuacao_tea.sql modo TEA: pontuação, lista por estado e resumo
-exemplo/               gerador de dados fictícios no mesmo layout
+exemplo/                 gerador de dados fictícios no mesmo layout
+tests/                   testes das regras do funil, da pontuação e da privacidade
+.github/workflows/       roda os testes a cada push
 ```
 
 ## Privacidade (LGPD)
