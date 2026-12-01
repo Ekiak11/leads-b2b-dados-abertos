@@ -57,13 +57,8 @@ def rodar_sql(con, arquivo):
             con.execute(corpo)
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--config", default=os.path.join(AQUI, "config.toml"))
-    ap.add_argument("--saida", default=os.path.join(AQUI, "saida"))
-    args = ap.parse_args()
-
-    cfg = tomllib.load(open(args.config, "rb"))
+def construir(cfg):
+    """Roda as etapas SQL do modo definido no config e devolve a conexão com as tabelas prontas."""
     pasta = cfg["fontes"]["pasta"]
     if not os.path.isabs(pasta):
         pasta = os.path.join(AQUI, pasta)
@@ -80,16 +75,31 @@ def main():
 
     for arquivo in ETAPAS[modo]:
         rodar_sql(con, arquivo)
+    return con, modo
 
-    os.makedirs(args.saida, exist_ok=True)
+
+def gravar_saida(con, cfg, modo, pasta_saida):
+    """Grava lista_priorizada.csv e funil.csv. Contatos só entram com incluir_contatos = true."""
+    os.makedirs(pasta_saida, exist_ok=True)
     base = COLUNAS_TEA if modo == "tea" else COLUNAS_SAIDA
     ordem = "uf, posicao_uf" if modo == "tea" else "grupo DESC, posicao"
     colunas = base + (COLUNAS_CONTATO if cfg["saida"]["incluir_contatos"] else [])
-    destino = os.path.join(args.saida, "lista_priorizada.csv")
+    destino = os.path.join(pasta_saida, "lista_priorizada.csv")
     con.execute(f"""
         COPY (SELECT {', '.join(colunas)} FROM lista_priorizada ORDER BY {ordem})
         TO '{destino}' (HEADER, DELIMITER ';')""")
-    con.execute(f"COPY funil TO '{os.path.join(args.saida, 'funil.csv')}' (HEADER, DELIMITER ';')")
+    con.execute(f"COPY funil TO '{os.path.join(pasta_saida, 'funil.csv')}' (HEADER, DELIMITER ';')")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", default=os.path.join(AQUI, "config.toml"))
+    ap.add_argument("--saida", default=os.path.join(AQUI, "saida"))
+    args = ap.parse_args()
+
+    cfg = tomllib.load(open(args.config, "rb"))
+    con, modo = construir(cfg)
+    gravar_saida(con, cfg, modo, args.saida)
 
     print("\nFunil")
     con.sql("SELECT * FROM funil").show()
